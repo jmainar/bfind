@@ -191,7 +191,7 @@ Qué hace `install-protocol` en cada plataforma. Siempre para el usuario actual;
 
 | Plataforma | Registro | Revelado |
 | ---------- | -------- | -------- |
-| Windows | Clave de registro `HKCU\Software\Classes\bfind` con `shell\open\command` = `"<bfind.exe>" reveal "%1"`. | `explorer.exe /select,<ruta>` |
+| Windows | Clave de registro `HKCU\Software\Classes\bfind` con `shell\open\command` = `"<bfind.exe>" reveal "%1"`. | `SHOpenFolderAndSelectItems` (o `explorer.exe <raíz>` para raíces de unidad) |
 | macOS | Paquete `~/Applications/bfind.app` cuyo `Info.plist` declara el esquema `bfind`. | `open -R <ruta>` |
 | Linux | `~/.local/share/applications/bfind-protocol.desktop`, asociado con `xdg-mime`. | D-Bus `org.freedesktop.FileManager1.ShowItems`; si no está disponible, `xdg-open <carpeta_padre>`. |
 

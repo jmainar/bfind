@@ -249,21 +249,106 @@ fn platform_uninstall() -> Result<()> {
     Ok(())
 }
 
-/// `explorer.exe /select,"<ruta>"` abre la carpeta contenedora con el elemento
-/// seleccionado. El Explorador no usa las reglas habituales de entrecomillado de
-/// los argumentos (un `\"` dentro del argumento lo rompe), por eso se lanza el
-/// proceso con `CreateProcessW` indicando la ruta absoluta de `explorer.exe`
-/// (evitando secuestro de binario en el directorio actual) y una línea de órdenes
-/// construida aquí mismo.
+/// Abre el Explorador de Windows mostrando `path`.
+///
+/// Para archivos y carpetas con directorio padre se usa la API nativa
+/// `SHOpenFolderAndSelectItems` (con `ILCreateFromPathW`): evita pasar la ruta
+/// por el analizador de línea de órdenes de `explorer.exe`, que falla al
+/// seleccionar elementos con comas (`,`) u otros caracteres especiales en el
+/// nombre. Para raíces de unidad (`C:\`) se abre la carpeta directamente.
 #[cfg(windows)]
 fn platform_reveal(path: &Path) -> Result<()> {
+    if path.to_string_lossy().chars().any(char::is_control) {
+        bail!("la ruta contiene caracteres no permitidos para el Explorador de Windows");
+    }
+    if path.parent().is_none() {
+        return open_root_in_explorer(path);
+    }
+    select_in_explorer(path)
+}
+
+#[cfg(windows)]
+fn select_in_explorer(path: &Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{RPC_E_CHANGED_MODE, S_FALSE, S_OK};
+    use windows_sys::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    };
+    use windows_sys::Win32::UI::Shell::Common::ITEMIDLIST;
+    use windows_sys::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+
+    struct ComGuard(bool);
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                // SAFETY: solo se llama si `CoInitializeEx` devolvió `S_OK` o `S_FALSE` en este hilo.
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    struct PidlGuard(*mut ITEMIDLIST);
+    impl Drop for PidlGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: `self.0` proviene de `ILCreateFromPathW` y no se libera antes.
+                unsafe { ILFree(self.0) };
+            }
+        }
+    }
+
+    let wide_path: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    // SAFETY: llamada sin estado para inicializar COM en este hilo.
+    let hr_com = unsafe {
+        CoInitializeEx(
+            std::ptr::null(),
+            (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+        )
+    };
+    let should_uninit = hr_com == S_OK || hr_com == S_FALSE;
+    if !should_uninit && hr_com != RPC_E_CHANGED_MODE {
+        bail!("no se pudo inicializar COM para abrir el Explorador (HRESULT {hr_com:#010X})");
+    }
+    let _com = ComGuard(should_uninit);
+
+    // SAFETY: `wide_path` es una cadena UTF-16 terminada en NUL y viva durante la llamada.
+    let pidl = unsafe { ILCreateFromPathW(wide_path.as_ptr()) };
+    if pidl.is_null() {
+        bail!(
+            "no se pudo resolver la ruta en el Shell de Windows: {}",
+            path.display()
+        );
+    }
+    let _pidl = PidlGuard(pidl);
+
+    // Con `cidl == 0`, `pidlFolder` apunta directamente al elemento que se desea
+    // revelar: el Shell abre su carpeta padre y lo deja seleccionado.
+    // SAFETY: `pidl` es un ITEMIDLIST absoluto válido y vivo; `apidl` es nulo con `cidl == 0`.
+    let hr = unsafe { SHOpenFolderAndSelectItems(pidl, 0, std::ptr::null(), 0) };
+    if hr < 0 {
+        bail!(
+            "SHOpenFolderAndSelectItems falló al revelar {} (HRESULT {hr:#010X})",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+/// Abre la raíz de una unidad o recurso compartido tal cual con `explorer.exe`.
+#[cfg(windows)]
+fn open_root_in_explorer(path: &Path) -> Result<()> {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{
         CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW,
     };
 
     let text = path.display().to_string();
-    if text.contains('"') || text.chars().any(char::is_control) {
+    if text.contains('"') {
         bail!("la ruta contiene caracteres no permitidos para el Explorador de Windows");
     }
     let explorer = system_root().join("explorer.exe");
@@ -272,12 +357,7 @@ fn platform_reveal(path: &Path) -> Result<()> {
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
-    let order = if path.parent().is_some() {
-        format!("\"{explorer_text}\" /select,\"{text}\"")
-    } else {
-        // Raíz de una unidad o recurso compartido: se abre tal cual.
-        format!("\"{explorer_text}\" \"{}\"", text.trim_end_matches('\\'))
-    };
+    let order = format!("\"{explorer_text}\" \"{}\"", text.trim_end_matches('\\'));
     let mut command_line: Vec<u16> = order.encode_utf16().chain(std::iter::once(0)).collect();
 
     let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
@@ -598,6 +678,19 @@ mod tests {
         let url =
             reveal_url(Path::new(other)).replacen("bfind://reveal?", "BFIND://reveal/?", 1) + "#x";
         assert_eq!(parse_reveal_url(&url).unwrap(), PathBuf::from(other));
+
+        // Rutas con comas, espacios y puntos en el nombre de archivo.
+        let with_commas = if cfg!(windows) {
+            r"C:\Users\demo\Downloads\2024. Internet of Things, ESP32, Raspberry Pi, and AWS.epub"
+        } else {
+            "/tmp/2024. Internet of Things, ESP32, Raspberry Pi, and AWS.epub"
+        };
+        let encoded = reveal_url(Path::new(with_commas));
+        assert!(encoded.contains("%2C"), "las comas deben codificarse: {encoded}");
+        assert_eq!(
+            parse_reveal_url(&encoded).unwrap(),
+            PathBuf::from(with_commas)
+        );
     }
 
     #[test]
