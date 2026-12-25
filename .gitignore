@@ -1,0 +1,32 @@
+# Compilación de Rust / Cargo
+/target/
+*.rs.bk
+*.pdb
+
+# Nota: Cargo.lock NO se ignora porque `bfind` es una aplicación binaria
+# (permite compilaciones reproducibles).
+
+# Bases de datos y archivos locales de prueba/ejecución
+*.db
+*.db-wal
+*.db-shm
+protocol.installed
+duplicados.json
+duplicados.csv
+dups.json
+dups.csv
+resultados.json
+
+# Archivos temporales y de sistema operativo
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tmp
+*.swp
+*.swo
+*~
+
+# Editores / IDEs
+.vscode/
+.idea/
+*.iml
