@@ -117,8 +117,24 @@ pub fn render_hit(hit: &Hit, opts: &PrintOptions, width: Option<u16>) -> String 
         (osc8(&url, &label), visible_len)
     });
 
+    // Tamaño entre corchetes para archivos; las carpetas (size = 0) no lo muestran.
+    let size_block: Option<(String, usize)> = if entry.is_dir {
+        None
+    } else {
+        let size_raw = format!("[{}]", format_size_short(entry.size));
+        // La longitud visible se calcula ANTES de aplicar los códigos ANSI.
+        let size_len = size_raw.chars().count();
+        let text = TextKind::Dim.apply(&size_raw, opts.color);
+        Some((text, size_len))
+    };
+    let size_extra = if let Some((_, size_len)) = &size_block {
+        2 + *size_len // "  " + "[tamaño]"
+    } else {
+        0
+    };
+
     if let (Some(width), Some((_, label_len))) = (width, &link) {
-        let reserved = label_len + 3; // "  " + margen
+        let reserved = size_extra + label_len + 3; // "  " + margen
         let available = (width as usize).saturating_sub(reserved);
         truncate_segments(&mut segments, available);
     }
@@ -127,8 +143,13 @@ pub fn render_hit(hit: &Hit, opts: &PrintOptions, width: Option<u16>) -> String 
     for (text, style) in &segments {
         line.push_str(&style.apply(text, opts.color));
     }
+    if let Some((size_text, _)) = &size_block {
+        line.push_str("  ");
+        line.push_str(size_text);
+    }
     if let Some((link, label_len)) = link {
-        let used: usize = segments.iter().map(|(text, _)| text.chars().count()).sum();
+        let used: usize =
+            segments.iter().map(|(text, _)| text.chars().count()).sum::<usize>() + size_extra;
         let pad = width
             .map(|width| (width as usize).saturating_sub(used + label_len + 1))
             .unwrap_or(2)
@@ -283,6 +304,27 @@ pub fn format_size(bytes: u64) -> String {
     }
 }
 
+/// Tamaño legible con unidades cortas (`1,5 KB`), apto para inline.
+pub fn format_size_short(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        let text = if value < 10.0 {
+            format!("{value:.1}")
+        } else {
+            format!("{value:.0}")
+        };
+        format!("{} {}", text.replace('.', ","), UNITS[unit])
+    }
+}
+
 /// Fecha de modificación de una entrada en RFC 3339 (zona horaria local).
 pub fn mtime_rfc3339(entry: &Entry) -> String {
     DateTime::<chrono::Local>::from(entry.mtime()).to_rfc3339()
@@ -351,11 +393,12 @@ mod tests {
             paths_only: false,
         };
         let line = render_hit(&hit, &opts, Some(60));
-        // 19 caracteres visibles + relleno + «↗ carpeta» (9) + 1 de margen = 60.
+        // 19 de ruta + "  [10 B]" (8) + relleno + «↗ carpeta» (9) + 1 de margen = 60.
         let (text, rest) = line.split_once(".md").unwrap();
         assert_eq!(text, "docs/informatica");
-        let padding_and_link = format!("{}{}", " ".repeat(31), "\x1b]8;;file:///");
-        assert!(rest.starts_with(&padding_and_link), "{line:?}");
+        let size_padding_and_link =
+            format!("  [10 B]{}{}", " ".repeat(23), "\x1b]8;;file:///");
+        assert!(rest.starts_with(&size_padding_and_link), "{line:?}");
         assert!(rest.ends_with("↗ carpeta\x1b]8;;\x1b\\"), "{line:?}");
     }
 
@@ -371,10 +414,13 @@ mod tests {
             json: false,
             paths_only: false,
         };
-        let line = render_hit(&hit, &opts, Some(20));
-        assert!(line.starts_with("docs/in…"), "{line:?}");
+        // Ancho 30: reserved = 8 ("  [10 B]") + 9 (etiqueta) + 3 = 20 → quedan 10 para la ruta.
+        let line = render_hit(&hit, &opts, Some(30));
+        assert!(line.starts_with("docs/info…"), "{line:?}");
+        assert!(line.contains("…  [10 B]  "), "{line:?}");
         assert!(line.contains("\x1b]8;;file:///"), "{line:?}");
         assert!(line.ends_with("\x1b]8;;\x1b\\"), "{line:?}");
+        assert_eq!(strip_ansi(&line).chars().count(), 30 - 1);
     }
 
     #[test]
@@ -404,11 +450,19 @@ mod tests {
             Some(40),
         );
         assert!(plain.starts_with("docs/informatica.md"), "{plain:?}");
-        // Con color tampoco debe truncarse el nombre por culpa de los códigos ANSI.
+        // Con color tampoco debe truncarse el nombre por culpa de los códigos ANSI,
+        // ni los códigos del [tamaño] deben descuadrar el ancho visible.
         assert!(
             colored.contains("informatica.md"),
             "nombre truncado erróneamente: {colored:?}"
         );
+        assert!(strip_ansi(&colored).contains("[10 B]"), "{colored:?}");
+        assert_eq!(
+            strip_ansi(&plain).chars().count(),
+            strip_ansi(&colored).chars().count(),
+            "el color cambia el ancho visible"
+        );
+        assert_eq!(strip_ansi(&plain).chars().count(), 40 - 1);
     }
 
     #[test]
@@ -428,6 +482,107 @@ mod tests {
             Some(80),
         );
         assert!(!line.contains("\x1b]8;;"));
-        assert_eq!(line, "docs/informatica.md");
+        assert_eq!(line, "docs/informatica.md  [10 B]");
+    }
+
+    #[test]
+    fn formatos_de_tamano_cortos() {
+        assert_eq!(format_size_short(0), "0 B");
+        assert_eq!(format_size_short(512), "512 B");
+        assert_eq!(format_size_short(1023), "1023 B");
+        assert_eq!(format_size_short(1024), "1,0 KB");
+        assert_eq!(format_size_short(1536), "1,5 KB");
+        assert_eq!(format_size_short(10 * 1024), "10 KB");
+        assert_eq!(format_size_short(10 * 1024 * 1024), "10 MB");
+        assert_eq!(format_size_short(2_576_980_378), "2,4 GB");
+        assert_eq!(format_size_short(5 * 1024u64.pow(4)), "5,0 TB");
+    }
+
+    #[test]
+    fn las_carpetas_no_muestran_tamano() {
+        let hit = Hit {
+            entry: entry("docs", true),
+            ranges: vec![],
+        };
+        let line = render_hit(
+            &hit,
+            &PrintOptions {
+                color: false,
+                links: None,
+                json: false,
+                paths_only: false,
+            },
+            Some(80),
+        );
+        assert_eq!(line, format!("docs{}", std::path::MAIN_SEPARATOR));
+        assert!(!line.contains('['), "{line:?}");
+    }
+
+    #[test]
+    fn el_tamano_con_color_mantiene_el_ancho_visible() {
+        let hit = Hit {
+            entry: entry("docs/informatica.md", false),
+            ranges: vec![],
+        };
+        let plain = render_hit(
+            &hit,
+            &PrintOptions {
+                color: false,
+                links: None,
+                json: false,
+                paths_only: false,
+            },
+            Some(80),
+        );
+        let colored = render_hit(
+            &hit,
+            &PrintOptions {
+                color: true,
+                links: None,
+                json: false,
+                paths_only: false,
+            },
+            Some(80),
+        );
+        assert_eq!(plain, "docs/informatica.md  [10 B]");
+        assert_ne!(plain, colored, "debería haber códigos ANSI");
+        assert!(strip_ansi(&colored).contains("[10 B]"), "{colored:?}");
+        assert_eq!(
+            strip_ansi(&colored).chars().count(),
+            strip_ansi(&plain).chars().count()
+        );
+    }
+
+    /// Elimina secuencias de escape ANSI para medir la longitud real en pantalla.
+    fn strip_ansi(text: &str) -> String {
+        let mut out = String::new();
+        let mut chars = text.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch != '\x1b' {
+                out.push(ch);
+                continue;
+            }
+            match chars.next() {
+                Some('[') => {
+                    // CSI … finalizado por 'm'.
+                    for next in chars.by_ref() {
+                        if next == 'm' {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    // OSC … finalizado por ST («ESC \»), como los hipervínculos OSC 8.
+                    for next in chars.by_ref() {
+                        if next == '\x1b' {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
     }
 }
