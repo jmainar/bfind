@@ -18,7 +18,7 @@ EJEMPLOS:
   bfind video --min-size 100MB --modified 7d    Vídeos de más de 100 MB modificados esta semana
   bfind log --max-size 1KB --modified '>2025-01-01'
   bfind -i                                Modo interactivo: filtrar en vivo, revelar, renombrar, papelera
-  bfind config --no-index                 Sin usar el índice (recorrido del disco en vivo)
+  bfind --no-index                        Sin usar el índice (recorrido del disco en vivo)
   bfind --reindex                         Reconstruye desde cero el índice del directorio actual
   bfind --all cache                       Incluye ocultos, archivos ignorados y carpetas ruidosas
   bfind fotos --json > resultados.json    Salida JSON (sin colores ni enlaces)
@@ -41,6 +41,9 @@ búsqueda en un directorio lo indexa automáticamente en una base SQLite local y
 siguientes actualizan el índice de forma incremental. Se ignoran por defecto los
 archivos ocultos, las reglas .gitignore/.ignore y las carpetas ruidosas (node_modules,
 target, .git...).
+
+Junto a cada archivo se muestra su tamaño legible entre corchetes (por ejemplo
+[1,5 KB], con unidades B/KB/MB/GB/TB); las carpetas no lo muestran.
 
 En un terminal, cada resultado lleva a la derecha un hipervínculo que abre el
 explorador de archivos con el archivo seleccionado (protocolo bfind://, o la carpeta

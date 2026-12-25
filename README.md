@@ -2,11 +2,11 @@
 
 Buscador de archivos para la línea de órdenes, multiplataforma (Windows, Linux y macOS), escrito en Rust.
 
-`bfind` encuentra archivos y carpetas **sin importar mayúsculas ni tildes** (`bfind informatica` encuentra `Informática.md`), mantiene un **índice persistente en SQLite** para que las búsquedas sean instantáneas, muestra cada resultado con un **hipervínculo que lo revela en el explorador de archivos**, y detecta **archivos duplicados por contenido**.
+`bfind` encuentra archivos y carpetas **sin importar mayúsculas ni tildes** (`bfind informatica` encuentra `Informática.md`), mantiene un **índice persistente en SQLite** para que las búsquedas sean instantáneas, muestra cada resultado con su **tamaño legible** y un **hipervínculo que lo revela en el explorador de archivos**, y detecta **archivos duplicados por contenido**.
 
 ```text
 $ bfind informatica
-docs\informatica.md  ──────────────────────────────  ↗ revelar
+docs\informatica.md  [1,5 KB] ─────────────────────  ↗ revelar
 src\Informática\     ──────────────────────────────  ↗ revelar
 ```
 
@@ -117,7 +117,7 @@ Los enlaces simbólicos no se siguen, para evitar bucles y resultados duplicados
 
 ### Salida: colores, hipervínculos, JSON
 
-Por defecto los resultados se muestran como una lista limpia, con las coincidencias **resaltadas en color** y, a la derecha de cada línea, un **hipervínculo**:
+Por defecto los resultados se muestran como una lista limpia, con las coincidencias **resaltadas en color**, el **tamaño legible de cada archivo** entre corchetes justo detrás de la ruta (por ejemplo `[1,5 KB]`, con unidades de 1024 aunque se escriban `KB/MB/GB/TB`; las carpetas no lo muestran) y, a la derecha de cada línea, un **hipervínculo**. En terminales estrechos la ruta se acorta con `…` para que el tamaño y el hipervínculo sigan alineados a la derecha:
 
 | Opción | Descripción |
 | ------ | ----------- |
@@ -183,7 +183,7 @@ El hipervínculo de cada resultado usa el protocolo `bfind://reveal?path=<ruta c
 
 | Comando | Descripción |
 | ------- | ----------- |
-| `bfind install-protocol` | Registra el protocolo para el usuario actual. |
+| `bfind install-protocol` | Registra el protocolo para el usuario actual (con `--exe RUTA` se asocia un ejecutable distinto del que se está ejecutando). |
 | `bfind uninstall-protocol` | Elimina el registro. |
 | `bfind reveal URL` | Revela la ruta indicada (lo invoca el sistema; también puede llamarse a mano). |
 
@@ -270,6 +270,7 @@ Respeta las mismas reglas de ignorado que la búsqueda (`--all` y `--no-ignore` 
 | `--out ARCHIVO` | Archivo de destino de `--export` (por defecto, la salida estándar). |
 | `--json` | Salida JSON por la salida estándar. |
 | `--paths-only` | Solo las rutas de los archivos duplicados. |
+| `--no-color`, `--no-links` | Sin colores ni hipervínculos en el informe. |
 | `-i`, `--interactive` | Seleccionar duplicados y enviarlos a la papelera. |
 
 ```sh
