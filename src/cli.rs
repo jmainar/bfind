@@ -179,9 +179,10 @@ pub enum Commands {
         prune: bool,
     },
 
-    /// Detecta archivos duplicados por contenido (tamaño → hash parcial → hash BLAKE3 completo).
+    /// Detecta archivos duplicados por contenido (tamaño → hash parcial → hash BLAKE3 completo;
+    /// los EPUB/CBZ/ZIP también por su contenido interno).
     #[command(
-        after_help = "\nEJEMPLOS:\n  bfind dup                                     Duplicados del directorio actual\n  bfind dup ~/Descargas --min-size 10MB         Solo archivos de 10 MB o más\n  bfind dup --min-size 0                        Incluye también archivos vacíos (0 B)\n  bfind dup --export json --out dups.json       Exporta el informe a JSON\n  bfind dup --export csv --out dups.csv         Exporta el informe a CSV\n  bfind dup -i                                  Selecciona duplicados y los envía a la papelera"
+        after_help = "\nEJEMPLOS:\n  bfind dup                                     Duplicados del directorio actual\n  bfind dup ~/Descargas --min-size 10MB         Solo archivos de 10 MB o más\n  bfind dup --min-size 0                        Incluye también archivos vacíos (0 B)\n  bfind dup --exact                             EPUB/ZIP solo si son idénticos byte a byte\n  bfind dup --export json --out dups.json       Exporta el informe a JSON\n  bfind dup --export csv --out dups.csv         Exporta el informe a CSV\n  bfind dup -i                                  Selecciona duplicados y los envía a la papelera"
     )]
     Dup {
         /// Directorio que analizar (por defecto: el actual).
@@ -194,6 +195,14 @@ pub enum Commands {
         /// Modo interactivo para seleccionar duplicados y enviarlos a la papelera.
         #[arg(short, long)]
         interactive: bool,
+
+        /// Comparar solo byte a byte, también los EPUB, CBZ y ZIP.
+        ///
+        /// Por defecto, los contenedores ZIP se agrupan además si tienen el mismo
+        /// contenido interno (nombre, CRC-32 y tamaño de cada entrada), aunque
+        /// difieran en fechas, compresión o marcadores de lectura de Calibre.
+        #[arg(long)]
+        exact: bool,
 
         /// Salida en formato JSON en la salida estándar.
         #[arg(long)]
@@ -352,6 +361,11 @@ mod tests {
         assert!(matches!(
             cli.command,
             Some(Commands::Index { status: true, .. })
+        ));
+        let cli = Cli::try_parse_from(["bfind", "dup", "--exact"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Commands::Dup { exact: true, .. })
         ));
     }
 }

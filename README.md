@@ -239,12 +239,34 @@ Para leer lo menos posible se aplica un pipeline de tres fases:
 2. **Hash parcial.** BLAKE3 de los primeros y los últimos 64 KiB (o del archivo completo si mide 128 KiB o menos).
 3. **Hash completo.** BLAKE3 de todo el archivo, calculado en paralelo usando todos los núcleos. Los hashes se guardan en la base de datos por `(tamaño, fecha de modificación)`, de modo que ejecuciones posteriores no vuelven a leer los archivos que no cambiaron.
 
+### EPUB, CBZ y ZIP: comparación por contenido interno
+
+Algunos lectores modifican el propio archivo al abrirlo: el visor de Calibre, por ejemplo, guarda la última posición de lectura dentro del EPUB (`META-INF/calibre_bookmarks.txt`). Dos copias del mismo libro dejan entonces de ser idénticas byte a byte.
+
+Por eso, **por defecto**, los archivos `.epub`, `.cbz` y `.zip` se comparan además por su contenido interno. Solo se lee el directorio central del ZIP (al final del archivo; no se descomprime nada) y se calcula una huella de la lista ordenada de entradas `(nombre, CRC-32, tamaño sin comprimir)`. Se ignoran:
+
+- las fechas internas, el método y nivel de compresión, el orden de las entradas y el comentario del ZIP;
+- las carpetas vacías;
+- las entradas volátiles que los lectores reescriben solos (`META-INF/calibre_bookmarks.txt`).
+
+Estos grupos se marcan como **equivalentes** (hash `zip-crc:`) para distinguirlos de las copias idénticas (`blake3:`), y pueden tener tamaños ligeramente distintos:
+
+```text
+Grupo 1 · 2 archivos equivalentes (mismo contenido ZIP/EPUB) · 12,0 MiB cada uno · recuperable 12,0 MiB
+  zip-crc:5f0c… · mismo contenido interno; difieren solo metadatos (fechas, compresión, marcadores de lectura)
+    Secure AI Agents.epub
+    Secure AI Agents in Python.epub
+```
+
+Si un archivo no es un ZIP válido, se compara solo byte a byte. Con `--exact` se desactiva esta comparación y los EPUB/ZIP solo se agrupan si son idénticos byte a byte.
+
 Respeta las mismas reglas de ignorado que la búsqueda (`--all` y `--no-ignore` funcionan igual).
 
 | Opción | Descripción |
 | ------ | ----------- |
 | `--min-size TAMAÑO` | Ignora archivos menores. Por defecto se omiten los archivos vacíos. |
-| `--export json\|csv` | Exporta los grupos a JSON o CSV. |
+| `--exact` | EPUB/CBZ/ZIP solo si son idénticos byte a byte (sin comparar el contenido interno). |
+| `--export json\|csv` | Exporta los grupos a JSON o CSV (con el campo/columna `tipo`: `identico` o `equivalente`). |
 | `--out ARCHIVO` | Archivo de destino de `--export` (por defecto, la salida estándar). |
 | `--json` | Salida JSON por la salida estándar. |
 | `--paths-only` | Solo las rutas de los archivos duplicados. |
@@ -337,6 +359,7 @@ Estructura del código fuente:
 | `src/index.rs` | Índice SQLite: esquema, actualización incremental, caché de hashes. |
 | `src/search.rs` | Comparación de nombres, filtros y análisis de tamaños y fechas. |
 | `src/duplicates.rs` | Pipeline de detección de duplicados y exportación. |
+| `src/archive.rs` | Huella del contenido interno de EPUB/CBZ/ZIP (directorio central). |
 | `src/links.rs` | Hipervínculos OSC 8 y codificación de direcciones. |
 | `src/protocol.rs` | Registro del protocolo `bfind://` y revelado por plataforma. |
 | `src/tui.rs` | Modos interactivos (`ratatui` + `crossterm`). |

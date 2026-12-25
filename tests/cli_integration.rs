@@ -394,7 +394,7 @@ fn duplicados_contenido_tamano_vacios_cache_y_exportacion() {
             .args(["--export", "csv"]),
     );
     let csv_lines: Vec<&str> = csv_out.lines().collect();
-    assert_eq!(csv_lines[0], "grupo,hash,tamano,ruta");
+    assert_eq!(csv_lines[0], "grupo,hash,tamano,ruta,tipo");
     assert_eq!(csv_lines.len(), 5, "csv: {csv_out}"); // cabecera + 4 filas
     assert!(
         !csv_out.contains("grande_a.bin"),
@@ -406,7 +406,109 @@ fn duplicados_contenido_tamano_vacios_cache_y_exportacion() {
     );
     for row in &csv_lines[1..] {
         assert!(row.split(',').count() >= 4, "fila CSV inválida: {row}");
+        assert!(row.ends_with(",identico"), "tipo esperado: {row}");
     }
+}
+
+/// ZIP mínimo sin compresión (suficiente para simular un EPUB en las pruebas).
+fn zip_bytes(entries: &[(&str, &[u8])], dos_time: u16) -> Vec<u8> {
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &byte in data {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+            }
+        }
+        !crc
+    }
+    let (mut out, mut central) = (Vec::new(), Vec::new());
+    for (name, data) in entries {
+        let common = |v: &mut Vec<u8>| {
+            for field in [20u16, 0, 0, dos_time, 0x5B21] {
+                v.extend_from_slice(&field.to_le_bytes());
+            }
+            v.extend_from_slice(&crc32(data).to_le_bytes());
+            v.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            v.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            v.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            v.extend_from_slice(&0u16.to_le_bytes());
+        };
+        let offset = out.len() as u32;
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        common(&mut out);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        common(&mut central);
+        central.extend_from_slice(&[0u8; 6]); // comentario, disco, atributos internos
+        central.extend_from_slice(&0u32.to_le_bytes()); // atributos externos
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let cd_offset = out.len() as u32;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&[0u8; 4]);
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(central.len() as u32).to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+#[test]
+fn duplicados_epub_equivalentes_por_contenido_interno() {
+    let root = TempDir::new().unwrap();
+    let data = TempDir::new().unwrap();
+    let mimetype: &[u8] = b"application/epub+zip";
+    let chapter: &[u8] = b"<html><body><p>Secure AI Agents</p></body></html>";
+    // El mismo libro abierto en el visor de Calibre en dos momentos distintos.
+    let first = zip_bytes(
+        &[
+            ("mimetype", mimetype),
+            ("OEBPS/c1.xhtml", chapter),
+            ("META-INF/calibre_bookmarks.txt", b"timestamp: 2026-12-25T17:01:44.079327"),
+        ],
+        0x6000,
+    );
+    let second = zip_bytes(
+        &[
+            ("mimetype", mimetype),
+            ("OEBPS/c1.xhtml", chapter),
+            ("META-INF/calibre_bookmarks.txt", b"timestamp: 2026-12-25T17:01:58.389062"),
+        ],
+        0x6100,
+    );
+    assert_eq!(first.len(), second.len());
+    assert_ne!(first, second);
+    fs::write(root.path().join("Libro in Python.epub"), &first).unwrap();
+    fs::write(root.path().join("Libro.epub"), &second).unwrap();
+
+    // Por defecto: un grupo «equivalente».
+    let out = run_ok(bfind_cmd(data.path()).args(["dup"]).arg(root.path()).arg("--json"));
+    let parsed: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed["total_grupos"], 1, "json: {parsed}");
+    assert_eq!(parsed["contenedores_zip_comparados"], 2, "json: {parsed}");
+    assert_eq!(parsed["grupos"][0]["tipo"], "equivalente", "json: {parsed}");
+    assert_eq!(parsed["grupos"][0]["archivos"].as_array().unwrap().len(), 2);
+    assert_eq!(parsed["espacio_recuperable"], first.len() as u64);
+
+    // Salida de texto: indica que son equivalentes y el tipo de hash.
+    let text = run_ok(bfind_cmd(data.path()).args(["dup"]).arg(root.path()));
+    assert!(text.contains("equivalentes") && text.contains("zip-crc:"), "{text}");
+
+    // Con --exact no son duplicados.
+    let exact = run_ok(
+        bfind_cmd(data.path())
+            .args(["dup", "--exact", "--json"])
+            .arg(root.path()),
+    );
+    let parsed_exact: Value = serde_json::from_str(&exact).unwrap();
+    assert_eq!(parsed_exact["total_grupos"], 0, "json: {parsed_exact}");
+    assert_eq!(parsed_exact["contenedores_zip_comparados"], 0);
 }
 
 #[test]

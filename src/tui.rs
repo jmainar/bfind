@@ -505,7 +505,7 @@ impl DupApp {
         self.selected
             .iter()
             .filter_map(|(g, f)| self.groups.get(*g).map(|group| (group, *f)))
-            .map(|(group, f)| group.files.get(f).map(|_| group.size).unwrap_or(0))
+            .map(|(group, f)| group.files.get(f).map_or(0, |file| file.size))
             .sum()
     }
 
@@ -567,7 +567,7 @@ impl DupApp {
             }
             for (f, file) in group.files.iter().enumerate() {
                 if self.selected.contains(&(g, f)) {
-                    marked.push(file.clone());
+                    marked.push(file.path.clone());
                 }
             }
         }
@@ -587,7 +587,7 @@ impl DupApp {
                 self.trashed.extend(marked);
                 let trashed: HashSet<&PathBuf> = HashSet::from_iter(&self.trashed);
                 for group in &mut self.groups {
-                    group.files.retain(|file| !trashed.contains(file));
+                    group.files.retain(|file| !trashed.contains(&file.path));
                 }
                 self.groups.retain(|group| group.files.len() >= 2);
                 self.selected.clear();
@@ -643,27 +643,24 @@ fn draw_duplicates(frame: &mut Frame, app: &mut DupApp) {
         .map(|row| match *row {
             Row::Header(g) => {
                 let group = &app.groups[g];
-                ListItem::new(Line::styled(
-                    format!(
-                        "Grupo {} · {} archivos · {} cada uno · recuperable {}",
-                        g + 1,
-                        group.files.len(),
-                        format_size(group.size),
-                        format_size(group.size * (group.files.len() as u64 - 1))
-                    ),
-                    TextKind::Header.style(),
-                ))
+                ListItem::new(Line::styled(group.header(g + 1), TextKind::Header.style()))
             }
             Row::File(g, f) => {
                 let marked = app.selected.contains(&(g, f));
                 let group = &app.groups[g];
-                let shown = crate::search::relative_display(&app.root, &group.files[f]);
+                let shown = crate::search::relative_display(&app.root, &group.files[f].path);
+                let size = if group.sizes_differ() {
+                    format!("  ({})", format_size(group.files[f].size))
+                } else {
+                    String::new()
+                };
                 ListItem::new(Line::from(vec![
                     Span::raw(if marked { "[x] " } else { "[ ] " }),
                     Span::styled(
                         shown,
                         Style::default().fg(if marked { Color::Yellow } else { Color::Reset }),
                     ),
+                    Span::styled(size, TextKind::Dim.style()),
                 ]))
             }
         })
@@ -690,12 +687,7 @@ fn draw_duplicates(frame: &mut Frame, app: &mut DupApp) {
             "{} grupos · {} archivos duplicados · {} recuperables",
             app.groups.len(),
             app.groups.iter().map(|g| g.files.len()).sum::<usize>(),
-            format_size(
-                app.groups
-                    .iter()
-                    .map(|g| g.size * (g.files.len() as u64 - 1))
-                    .sum::<u64>()
-            )
+            format_size(app.groups.iter().map(DupGroup::recoverable).sum::<u64>())
         ))
     };
     frame.render_widget(Paragraph::new(status), status_area);
@@ -749,10 +741,20 @@ mod tests {
 
     #[test]
     fn no_permite_enviar_un_grupo_completo_a_la_papelera() {
+        use crate::duplicates::DupFile;
         let group = DupGroup {
-            size: 10,
+            kind: crate::duplicates::DupKind::Exact,
             hash: "abc".to_string(),
-            files: vec![PathBuf::from("a.txt"), PathBuf::from("b.txt")],
+            files: vec![
+                DupFile {
+                    path: PathBuf::from("a.txt"),
+                    size: 10,
+                },
+                DupFile {
+                    path: PathBuf::from("b.txt"),
+                    size: 10,
+                },
+            ],
         };
         let mut app = DupApp::new(Path::new("."), &[group]);
         app.selected.insert((0, 0));

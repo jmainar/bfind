@@ -4,6 +4,7 @@
 //! Este módulo coordina el resto: interpreta la línea de órdenes, decide si los
 //! resultados salen del índice o de un recorrido en vivo, y reparte los subcomandos.
 
+mod archive;
 mod cli;
 mod duplicates;
 mod ignore_rules;
@@ -282,6 +283,7 @@ fn run_dup(command: Commands) -> Result<()> {
         path,
         min_size,
         interactive,
+        exact,
         json,
         export,
         out,
@@ -305,7 +307,15 @@ fn run_dup(command: Commands) -> Result<()> {
     // La caché de hashes es opcional: si la base de datos no está disponible se
     // sigue calculando todo desde cero.
     let index = Index::open().ok();
-    let report = duplicates::find(&root, &DupOptions { min_size, walk }, index.as_ref())?;
+    let report = duplicates::find(
+        &root,
+        &DupOptions {
+            min_size,
+            walk,
+            exact,
+        },
+        index.as_ref(),
+    )?;
 
     if let Some(format) = export {
         return duplicates::export(&report, &root, format, out.as_deref());
